@@ -50,10 +50,141 @@ _PUNCT = "();<>|&"
 # Operators that end one command and start another (as opposed to grouping).
 _LIST_SEPARATORS = frozenset({";", "&&", "||", "|", "&", "|&", ";;", "\n"})
 
-# Wrappers that precede the real command word: `sudo git push`, `env FOO=1 kill`.
-_WRAPPERS = frozenset(
-    {"sudo", "env", "command", "nohup", "time", "exec", "builtin", "nice", "stdbuf"}
+# Shell reserved words that precede a command without being one: the body of a
+# loop or conditional (`do kill …`, `while kill -0 …`), group braces, negation.
+# Without these, `for p in $(pgrep node); do kill -9 $p; done` hides the kill
+# behind the command word `do`.
+_RESERVED = frozenset(
+    {"do", "then", "else", "elif", "fi", "done", "while", "until", "if", "!", "{", "}"}
 )
+
+# Wrappers that precede the real command word: `sudo git push`, `env FOO=1 kill`,
+# `timeout 5 kill …`. A wrapper's own flags (and the values of flags that take
+# one, e.g. `sudo -u vscode`) are consumed so the token after them is recognised
+# as the command; leading numeric/duration tokens (`timeout 5`, `taskset 0x3`,
+# `chrt 99`) are consumed the same way.
+_WRAPPERS = frozenset(
+    {
+        "sudo",
+        "doas",
+        "runuser",
+        "setpriv",
+        "unshare",
+        "env",
+        "command",
+        "nohup",
+        "time",
+        "exec",
+        "builtin",
+        "nice",
+        "ionice",
+        "stdbuf",
+        "unbuffer",
+        "chronic",
+        "setsid",
+        "timeout",
+        "taskset",
+        "chrt",
+        "flock",
+        "strace",
+        "ltrace",
+        "busybox",
+        "linux32",
+        "linux64",
+        "chroot",
+        "faketime",
+        "valgrind",
+        "proxychains",
+        "proxychains4",
+        "torify",
+        "torsocks",
+        "catchsegv",
+        "xvfb-run",
+        "dumb-init",
+        "tini",
+        "gosu",
+        "su-exec",
+        "setarch",
+        "systemd-run",
+        "entr",
+        "watchexec",
+        "retry",
+    }
+)
+
+# Per-wrapper flags whose VALUE is the next, separate token. Modelling these
+# matters: without `-u` here, `sudo -u vscode kill …` resolves `vscode` as the
+# command word and the kill is never inspected. Only flags that genuinely take
+# a separate value may appear here — listing a boolean flag would swallow the
+# real command.
+_WRAPPER_VALUE_FLAGS: dict[str, frozenset[str]] = {
+    "sudo": frozenset(
+        {
+            "-u",
+            "-g",
+            "-p",
+            "-h",
+            "-C",
+            "-D",
+            "-r",
+            "-t",
+            "-T",
+            "-U",
+            "-R",
+            "--user",
+            "--group",
+            "--host",
+            "--close-from",
+            "--chdir",
+            "--chroot",
+            "--prompt",
+            "--role",
+            "--type",
+        }
+    ),
+    "doas": frozenset({"-u", "-C"}),
+    "runuser": frozenset({"-u", "-g", "-G", "--user", "--group"}),
+    "nice": frozenset({"-n", "--adjustment"}),
+    "ionice": frozenset({"-c", "-n", "-p", "-P", "-u", "--class", "--classdata"}),
+    "timeout": frozenset({"-s", "-k", "--signal", "--kill-after"}),
+    "env": frozenset({"-u", "-C", "--unset", "--chdir"}),
+    "stdbuf": frozenset({"-i", "-o", "-e", "--input", "--output", "--error"}),
+    "flock": frozenset({"-w", "-E", "--timeout", "--conflict-exit-code"}),
+    "taskset": frozenset({"-c", "--cpu-list"}),
+    "chrt": frozenset({"-p"}),
+    "strace": frozenset(
+        {
+            "-o",
+            "-e",
+            "-s",
+            "-a",
+            "-b",
+            "-I",
+            "-E",
+            "-P",
+            "-X",
+            "-u",
+            "-p",
+            "--output",
+            "--trace",
+        }
+    ),
+    "ltrace": frozenset({"-o", "-e", "-s", "-a", "-u", "-p", "-l", "-x"}),
+}
+
+# Leading tokens a wrapper legitimately eats before its command: durations
+# (`timeout 5`, `5s`), CPU masks/lists (`taskset 0x3`, `0-3`), priorities.
+_NUMBERISH = re.compile(r"\d+(?:\.\d+)?[smhd]?|0[xX][0-9a-fA-F]+|\d+(?:[-,]\d+)+")
+
+# Wrappers that swallow one non-flag POSITIONAL before the command word:
+# `chroot /newroot kill …`, `faketime 'now' kill …`.
+_WRAPPER_POSITIONALS = {
+    "chroot": 1,
+    "faketime": 1,
+    "gosu": 1,
+    "su-exec": 1,
+    "setarch": 1,
+}
 
 # Commands that take a shell command as a STRING ARGUMENT rather than as tokens.
 # These are NOT wrappers: skipping them would expose the inner command's own
@@ -62,17 +193,31 @@ _WRAPPERS = frozenset(
 # `bash -c "kill -9 $(pgrep -f node)"` reaches a guard looking like the single
 # command `bash` — which is how every wrapper bypass works. The inner string has
 # to be re-parsed as a command line in its own right.
-_SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh", "ash", "busybox"})
+# `su -c CMD` and `script -c CMD` take command strings the same way. `busybox`
+# is a wrapper (its applet is the command), so `busybox sh -c …` resolves to `sh`.
+_SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh", "ash", "su", "script"})
 _EVALS = frozenset({"eval"})
 
 # `xargs [flags] cmd arg…` builds its command from trailing TOKENS, not a string,
 # so the tokens are visible — but the command word of the segment is `xargs`, so
-# the real command is never inspected without splicing it out.
-_ARG_BUILDERS = frozenset({"xargs"})
+# the real command is never inspected without splicing it out. `parallel` works
+# the same way (its `::: input` tail is dropped).
+_ARG_BUILDERS = frozenset({"xargs", "parallel"})
 
 # `-I{}`, `-n1`, `-d,` … flags whose VALUE is a separate token we must not mistake
-# for the start of the command.
-_XARGS_VALUE_FLAGS = frozenset({"-I", "-i", "-n", "-P", "-d", "-E", "-L", "-s", "-a"})
+# for the start of the command. (Shared by xargs and parallel; a flag one of them
+# doesn't support is harmless here.)
+_XARGS_VALUE_FLAGS = frozenset(
+    {"-I", "-i", "-n", "-P", "-d", "-E", "-L", "-s", "-a", "-j", "-N", "-S", "--jobs"}
+)
+
+# `watch [flags] cmd…` concatenates its trailing tokens and hands the STRING to
+# `sh -c`, so the tail is re-joined unquoted, exactly as watch itself does.
+_WATCH_VALUE_FLAGS = frozenset({"-n", "--interval"})
+
+# `find … -exec CMD ARGS ; | +` — the command is carried in the middle of find's
+# own argument list.
+_FIND_EXEC_FLAGS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 
 # A malicious line can nest (`bash -c "bash -c '…'"`). Bound the recursion.
 _MAX_NESTING = 5
@@ -106,6 +251,45 @@ def strip_heredocs(cmd: str) -> str:
     return "\n".join(out)
 
 
+# Multi-character shell operators, longest-match-first, for splitting the
+# punctuation RUNS shlex emits: `$(lsof …); kill` yields one `');'` token, which
+# is in no separator set — without decomposition the `;` never cuts and the kill
+# hides inside the previous command's arguments.
+_MULTI_OPERATORS = (
+    ";;&",
+    "<<-",
+    "&&",
+    "||",
+    ";;",
+    ";&",
+    "|&",
+    ">>",
+    "<<",
+    ">&",
+    "<&",
+    "&>",
+)
+
+
+def _explode_punctuation(tokens: list[str]) -> list[str]:
+    out: list[str] = []
+    for token in tokens:
+        if not token or not all(c in _PUNCT for c in token) or len(token) == 1:
+            out.append(token)
+            continue
+        index = 0
+        while index < len(token):
+            for op in _MULTI_OPERATORS:
+                if token.startswith(op, index):
+                    out.append(op)
+                    index += len(op)
+                    break
+            else:
+                out.append(token[index])
+                index += 1
+    return out
+
+
 def tokenize(cmd: str) -> list[str] | None:
     """Tokenize a shell command. None if it cannot be parsed (unbalanced quotes).
 
@@ -121,7 +305,7 @@ def tokenize(cmd: str) -> list[str] | None:
     lex.whitespace_split = True
     lex.commenters = ""  # `#` is not a comment inside a tool command line
     try:
-        return list(lex)
+        return _explode_punctuation(list(lex))
     except ValueError:
         return None
 
@@ -136,25 +320,54 @@ def _nested_command_strings(segment: list[str]) -> list[str]:
 
     Returns [] for an ordinary command. See `_SHELLS` for why this is not just a
     matter of adding these to `_WRAPPERS`.
+
+    Splicing rule: commands built from TOKENS (xargs, find -exec) are re-joined
+    with shlex.quote so the re-parse sees the same argv — a plain space-join let
+    `xargs -I{} sh -c "kill -9 {}"` degrade into a `kill` with no arguments at
+    all. Commands built from a STRING that a shell re-parses (eval, watch) are
+    joined raw, because that IS their semantics.
     """
+    found: list[str] = []
+
+    # GNU `env -S 'cmd …'` splits its string argument back into a command line.
+    # env is a WRAPPER (command_of skips it), so this is checked on raw tokens.
+    if any(_basename(token) == "env" for token in segment):
+        for index, token in enumerate(segment):
+            if token in ("-S", "--split-string") and index + 1 < len(segment):
+                found.append(segment[index + 1])
+            elif token.startswith("--split-string="):
+                found.append(token.split("=", 1)[1])
+            elif token.startswith("-S") and len(token) > 2:
+                found.append(token[2:])
+
     word = command_of(segment)
     args = args_of(segment)
 
     if word in _SHELLS:
-        # `bash -c CMD`, `bash -lc CMD`, `sh -c -- CMD`. The flag may be bundled
-        # (`-lc`); only a flag cluster actually containing `c` takes a command.
+        # `bash -c CMD`, `bash -lc CMD`, `sh -c -- CMD`, `su -c CMD`. The flag may
+        # be bundled (`-lc`); only a cluster actually containing `c` takes a command.
         for index, arg in enumerate(args):
             if arg.startswith("-") and "c" in arg.lstrip("-"):
                 for candidate in args[index + 1 :]:
                     if candidate != "--":
-                        return [candidate]
-                return []
-        return []
+                        found.append(candidate)
+                        break
+                break
+        return found
 
     if word in _EVALS:
         # `eval` concatenates all its arguments into one command line.
         joined = " ".join(a for a in args if a != "--")
-        return [joined] if joined else []
+        if joined:
+            found.append(joined)
+        return found
+
+    if word == "trap":
+        # `trap 'CMD' EXIT` — the handler is a command string the shell runs later.
+        handler = next((a for a in args if not a.startswith("-")), "")
+        if handler:
+            found.append(handler)
+        return found
 
     if word in _ARG_BUILDERS:
         rest: list[str] = []
@@ -168,11 +381,56 @@ def _nested_command_strings(segment: list[str]) -> list[str]:
                 if arg in _XARGS_VALUE_FLAGS:
                     expecting_value = True
                 continue
+            if word == "parallel" and arg.startswith(":::"):
+                break  # input arguments, not the command
             rest.append(arg)
-        joined = " ".join(rest)
-        return [joined] if joined else []
+        if rest:
+            found.append(" ".join(shlex.quote(token) for token in rest))
+        return found
 
-    return []
+    if word == "watch":
+        rest = []
+        expecting_value = False
+        for arg in args:
+            if expecting_value:
+                expecting_value = False
+                continue
+            if not rest and arg.startswith("-"):
+                if arg in _WATCH_VALUE_FLAGS:
+                    expecting_value = True
+                continue
+            rest.append(arg)
+        if rest:
+            found.append(" ".join(rest))  # watch hands the concatenation to sh -c
+        return found
+
+    if word == "find":
+        collecting = False
+        body: list[str] = []
+        for arg in args:
+            if arg in _FIND_EXEC_FLAGS:
+                collecting = True
+                body = []
+                continue
+            if collecting and arg in (";", "+"):
+                if body:
+                    found.append(" ".join(shlex.quote(token) for token in body))
+                collecting = False
+                continue
+            if collecting:
+                body.append(arg)
+        # `\;` is a `;` token, which already ended the segment — a trailing body
+        # is the normal case, not an edge.
+        if collecting and body:
+            found.append(" ".join(shlex.quote(token) for token in body))
+        return found
+
+    return found
+
+
+def nested_command_strings(segment: list[str]) -> list[str]:
+    """Public alias: command strings a segment carries that need re-parsing."""
+    return _nested_command_strings(segment)
 
 
 def _split(
@@ -222,27 +480,57 @@ def _is_assignment(token: str) -> bool:
     return bool(sep) and name.isidentifier()
 
 
-def _skippable(token: str) -> bool:
-    return (
-        is_operator(token)
-        or _is_assignment(token)
-        or token.lstrip("./").rsplit("/", 1)[-1] in _WRAPPERS
-    )
+def _basename(token: str) -> str:
+    return token.lstrip("./").rsplit("/", 1)[-1]
+
+
+def _resolve(segment: list[str]) -> tuple[str, list[str]]:
+    """(command word, argument tokens) of a segment.
+
+    Skips operators, env assignments, reserved words, and wrapper chains —
+    including each wrapper's own flags, the values of its value-taking flags
+    (`sudo -u vscode …`), and leading numeric tokens (`timeout 5 …`) — so the
+    token that would actually be executed is the one reported. Consuming a
+    doubtful token can only make the guards see MORE commands, never fewer:
+    a mis-consumed token was never in command position for the real shell.
+    """
+    index = 0
+    total = len(segment)
+    while index < total:
+        token = segment[index]
+        if is_operator(token) or _is_assignment(token) or token in _RESERVED:
+            index += 1
+            continue
+        name = _basename(token)
+        if name in _WRAPPERS:
+            index += 1
+            value_flags = _WRAPPER_VALUE_FLAGS.get(name, frozenset())
+            while index < total:
+                flag = segment[index]
+                if flag == "--":
+                    index += 1
+                    break
+                if flag.startswith("-") and len(flag) > 1 and not is_operator(flag):
+                    index += 1
+                    if flag in value_flags and index < total:
+                        index += 1
+                    continue
+                break
+            while index < total and _NUMBERISH.fullmatch(segment[index]):
+                index += 1
+            for _ in range(_WRAPPER_POSITIONALS.get(name, 0)):
+                if index < total and not is_operator(segment[index]):
+                    index += 1
+            continue
+        return name, segment[index + 1 :]
+    return "", []
 
 
 def command_of(segment: list[str]) -> str:
     """The command word of a segment; wrappers, env assignments, grouping skipped."""
-    for token in segment:
-        if _skippable(token):
-            continue
-        return token.rsplit("/", 1)[-1]
-    return ""
+    return _resolve(segment)[0]
 
 
 def args_of(segment: list[str]) -> list[str]:
     """The argument tokens of a segment (everything after the command word)."""
-    for index, token in enumerate(segment):
-        if _skippable(token):
-            continue
-        return segment[index + 1 :]
-    return []
+    return _resolve(segment)[1]

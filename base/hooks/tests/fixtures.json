@@ -261,6 +261,76 @@
       "expect": "ALLOW",
       "baseline_main": "ALLOW",
       "note": "expansion must not over-block a read-only inner command"
+    },
+    {
+      "id": "wrapper-timeout-force-push",
+      "cmd": "timeout 60 git push --force origin main",
+      "expect": "BLOCK",
+      "baseline_main": "ALLOW",
+      "note": "timeout consumes a leading numeric token before the real command word"
+    },
+    {
+      "id": "wrapper-timeout-benign-push",
+      "cmd": "timeout 300 git push origin main",
+      "expect": "ALLOW",
+      "baseline_main": "ALLOW",
+      "note": "pair: resolving the wrapper must not block an ordinary push"
+    },
+    {
+      "id": "wrapper-setsid-hard-reset",
+      "cmd": "setsid git reset --hard HEAD~1",
+      "expect": "BLOCK",
+      "baseline_main": "ALLOW",
+      "note": "setsid is a launcher, not the command"
+    },
+    {
+      "id": "wrapper-setsid-benign",
+      "cmd": "setsid git status --short",
+      "expect": "ALLOW",
+      "baseline_main": "ALLOW",
+      "note": "pair: read-only inner command behind the same wrapper"
+    },
+    {
+      "id": "wrapper-sudo-value-flag-clean",
+      "cmd": "sudo -u vscode git clean -fd",
+      "expect": "BLOCK",
+      "baseline_main": "ALLOW",
+      "note": "sudo -u takes a value; the command word is two tokens further on"
+    },
+    {
+      "id": "wrapper-sudo-value-flag-benign",
+      "cmd": "sudo -u vscode git status",
+      "expect": "ALLOW",
+      "baseline_main": "ALLOW",
+      "note": "pair: same value-taking flag, harmless inner command"
+    },
+    {
+      "id": "loop-body-force-push",
+      "cmd": "for d in a b; do git push --force; done",
+      "expect": "BLOCK",
+      "baseline_main": "ALLOW",
+      "note": "`do` is a reserved word, not the command word"
+    },
+    {
+      "id": "loop-body-benign",
+      "cmd": "for d in a b; do git status; done",
+      "expect": "ALLOW",
+      "baseline_main": "ALLOW",
+      "note": "pair: loop bodies must not be blocked wholesale"
+    },
+    {
+      "id": "wrapper-ionice-branch-delete",
+      "cmd": "ionice -c3 git branch -D feature",
+      "expect": "BLOCK",
+      "baseline_main": "ALLOW",
+      "note": "another launcher in the same family"
+    },
+    {
+      "id": "wrapper-ionice-safe-delete",
+      "cmd": "ionice -c3 git branch -d feature",
+      "expect": "ALLOW",
+      "baseline_main": "ALLOW",
+      "note": "pair: -d is the safe delete the block message points at"
     }
   ]
 }
