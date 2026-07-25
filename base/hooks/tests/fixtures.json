@@ -115,10 +115,38 @@
       "baseline_main": "BLOCK"
     },
     {
+      "id": "bulk-discard-checkout-with-option",
+      "cmd": "git checkout -q -- .",
+      "expect": "BLOCK",
+      "baseline_main": "ALLOW",
+      "note": "options before -- don't make it a restore; substring hook needed the exact 'checkout -- ' spelling"
+    },
+    {
+      "id": "bulk-discard-checkout-head",
+      "cmd": "git checkout HEAD -- .",
+      "expect": "BLOCK",
+      "baseline_main": "ALLOW",
+      "note": "restoring from HEAD IS a discard of uncommitted changes; the substring hook never saw it"
+    },
+    {
       "id": "bulk-discard-restore",
       "cmd": "git restore --staged --worktree .",
       "expect": "BLOCK",
       "baseline_main": "BLOCK"
+    },
+    {
+      "id": "safe-checkout-restore-from-ref",
+      "cmd": "git checkout dc3aab28^ -- .claude/hooks/tests/",
+      "expect": "ALLOW",
+      "baseline_main": "ALLOW",
+      "note": "copies files out of history — a restore, not a discard; the tokenized port over-blocked any checkout containing --"
+    },
+    {
+      "id": "safe-checkout-restore-from-branch",
+      "cmd": "git checkout main -- src/app.ts",
+      "expect": "ALLOW",
+      "baseline_main": "ALLOW",
+      "note": "same restore shape with a branch ref"
     },
     {
       "id": "git-clean-force",
