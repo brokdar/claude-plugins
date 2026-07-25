@@ -89,6 +89,16 @@ def _is_force_delete(flags: list[str]) -> bool:
     return False
 
 
+def _is_checkout_discard(flags: list[str]) -> bool:
+    """`git checkout [-q] -- <paths>` and `git checkout HEAD -- <paths>` throw
+    away uncommitted changes. `git checkout <ref> -- <paths>` copies files out
+    of history — a restore, not a discard — so it must stay allowed."""
+    if "--" not in flags:
+        return False
+    refs = [t for t in flags[: flags.index("--")] if not t.startswith("-")]
+    return not refs or all(ref in ("HEAD", "@") for ref in refs)
+
+
 def _has_short_flag(flags: list[str], letter: str) -> bool:
     """True for `-f`, and for clusters like `-fd` — but never for `--force-*`."""
     return any(
@@ -116,7 +126,7 @@ def _reason_for(cmd: str) -> str | None:
             return _FORCE_PUSH
         if subcommand == "reset" and "--hard" in flags:
             return _HARD_RESET
-        if subcommand == "checkout" and "--" in flags:
+        if subcommand == "checkout" and _is_checkout_discard(flags):
             return _BULK_DISCARD
         if subcommand == "restore" and "--staged" in flags and "--worktree" in flags:
             return _BULK_DISCARD
