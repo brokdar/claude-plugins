@@ -141,14 +141,27 @@ planning or auditing a test suite. Inherits your session model; uses project-sco
 
 A `PreToolUse` hook on `Bash` that blocks destructive git operations before they run, including:
 
-- `git push --force` / `git push -f`
+- `git push --force` / `git push -f` / `git push --force-with-lease`
 - `git reset --hard`
-- `git checkout -- ` / bulk `git restore` discards
+- `git checkout -- ` / bulk `git restore --staged --worktree` discards
 - `git clean -f`
-- `git branch -D` (force delete)
+- `git branch -D` (force delete), including the long form `git branch --delete --force`
 - any command using `--no-verify` to bypass git hooks
 
+Matching is on **command position**, not on a substring search over the whole command line: the
+command is tokenized (quoting-aware, via the bundled `_cmdline.py`) and a rule only fires when a
+segment's command word is actually `git` and the flag is a real argument token. That means a
+command that only *mentions* one of these — a commit message, a doc, a `grep` for the pattern, a
+heredoc body — is never blocked, while `git -C <dir> push --force`, `$(git push --force)`, and
+wrapper forms (`bash -c "..."`, `sh -c '...'`, `eval "..."`, `xargs ... git ...`, and a `sudo`/
+`env`/`nohup`/etc. prefix in front of any of those) are still caught. An unparseable command line
+(e.g. unbalanced quotes) falls back to a conservative whole-string check rather than silently
+allowing it through.
+
 When blocked, Claude is told to use the safe alternative or ask you to confirm.
+
+Covered by a dependency-free acceptance harness: `python3 base/hooks/tests/test_destructive_git.py`
+runs every case in `base/hooks/tests/fixtures.json` (38 commands) against the real hook script.
 
 > The hook runs `${CLAUDE_PLUGIN_ROOT}/hooks/block-destructive-git.py`, probing `python3`,
 > then `python`, then the `py` launcher. A Python 3 interpreter under any of those names

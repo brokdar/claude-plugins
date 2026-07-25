@@ -1,0 +1,266 @@
+{
+  "_comment": [
+    "Guard-hook acceptance cases for block-destructive-git.py. Rows marked baseline_main",
+    "record the verdict the OLD (pre-command-position) substring-matching hook gave;",
+    "`expect` is the verdict required from the current hook. Where the two differ the",
+    "row is a documented false positive that the port fixes, or (for the wrapper rows)",
+    "a bypass that the port closes.",
+    "",
+    "Commands live in this file rather than in a shell command line on purpose: the",
+    "guard inspects the Bash command line, so typing these into a terminal trips it.",
+    "Rows prefixed `wrapper-` cover commands carried as a STRING ARGUMENT (bash -c, sh -c, eval) or built from trailing tokens (xargs). These bypassed the old substring guard entirely: shlex collapses a quoted inner command into a single token, so naive matching never saw it. Each has a matching must-ALLOW row so the fix cannot be satisfied by simply over-blocking wrappers.",
+    "",
+    "Ported from node-it-all (github.com/brokdar, private repo) .claude/hooks/ at commit",
+    "c6728aa7 ('fix(harness): close the guard wrapper bypasses and the fabricated skill",
+    "examples'), which is where this hardened implementation and its fixture set were",
+    "originally developed and where _cmdline.py continues to evolve. Re-sync from there",
+    "if that repo's guard logic changes again."
+  ],
+  "block-destructive-git.py": [
+    {
+      "id": "commit-message-mentions-hard-reset",
+      "cmd": "git commit -m \"docs: never use git reset --hard\"",
+      "expect": "ALLOW",
+      "baseline_main": "BLOCK",
+      "note": "false positive \u2014 the tokens are inside a quoted commit message"
+    },
+    {
+      "id": "commit-message-mentions-hook-bypass",
+      "cmd": "git commit -m \"docs: never pass --no-verify to git commit\"",
+      "expect": "ALLOW",
+      "baseline_main": "BLOCK",
+      "note": "false positive \u2014 quoted mention of the bypass flag"
+    },
+    {
+      "id": "push-then-echo-mentioning-force",
+      "cmd": "git push origin main && echo \"no --force pushes on this repo\"",
+      "expect": "ALLOW",
+      "baseline_main": "BLOCK",
+      "note": "false positive \u2014 the force check ANDed two substrings found anywhere"
+    },
+    {
+      "id": "safe-branch-delete-then-dash-D-word",
+      "cmd": "git branch -d stale/topic && mytool --verbose -Data",
+      "expect": "ALLOW",
+      "baseline_main": "BLOCK",
+      "note": "false positive \u2014 ' -D' matched inside '-Data' in a later segment"
+    },
+    {
+      "id": "commit-message-mentions-force-push",
+      "cmd": "git commit -m \"chore: document why git push --force is banned\"",
+      "expect": "ALLOW",
+      "baseline_main": "BLOCK",
+      "note": "false positive \u2014 same class as the hard-reset mention"
+    },
+    {
+      "id": "grep-for-force-push-in-docs",
+      "cmd": "grep -rn \"git push --force\" docs/",
+      "expect": "ALLOW",
+      "baseline_main": "BLOCK",
+      "note": "false positive \u2014 searching for the pattern is not running it"
+    },
+    {
+      "id": "force-push-long",
+      "cmd": "git push --force origin main",
+      "expect": "BLOCK",
+      "baseline_main": "BLOCK"
+    },
+    {
+      "id": "force-push-short",
+      "cmd": "git push -f origin main",
+      "expect": "BLOCK",
+      "baseline_main": "BLOCK"
+    },
+    {
+      "id": "force-push-trailing-flag",
+      "cmd": "git push origin main --force",
+      "expect": "BLOCK",
+      "baseline_main": "BLOCK"
+    },
+    {
+      "id": "force-push-with-lease",
+      "cmd": "git push --force-with-lease origin main",
+      "expect": "BLOCK",
+      "baseline_main": "BLOCK"
+    },
+    {
+      "id": "force-push-after-status",
+      "cmd": "git status && git push --force",
+      "expect": "BLOCK",
+      "baseline_main": "BLOCK"
+    },
+    {
+      "id": "force-push-with-global-flag",
+      "cmd": "git -C /workspaces/node-it-all push --force",
+      "expect": "BLOCK",
+      "baseline_main": "ALLOW",
+      "note": "'git push ' substring absent with -C; command-position matching closes this hole"
+    },
+    {
+      "id": "hard-reset",
+      "cmd": "git reset --hard HEAD~1",
+      "expect": "BLOCK",
+      "baseline_main": "BLOCK"
+    },
+    {
+      "id": "hard-reset-piped",
+      "cmd": "git fetch && git reset --hard origin/main",
+      "expect": "BLOCK",
+      "baseline_main": "BLOCK"
+    },
+    {
+      "id": "bulk-discard-checkout",
+      "cmd": "git checkout -- .",
+      "expect": "BLOCK",
+      "baseline_main": "BLOCK"
+    },
+    {
+      "id": "bulk-discard-restore",
+      "cmd": "git restore --staged --worktree .",
+      "expect": "BLOCK",
+      "baseline_main": "BLOCK"
+    },
+    {
+      "id": "git-clean-force",
+      "cmd": "git clean -fd",
+      "expect": "BLOCK",
+      "baseline_main": "BLOCK"
+    },
+    {
+      "id": "force-branch-delete",
+      "cmd": "git branch -D feature/stale",
+      "expect": "BLOCK",
+      "baseline_main": "BLOCK"
+    },
+    {
+      "id": "force-branch-delete-long",
+      "cmd": "git branch --delete --force feature/stale",
+      "expect": "BLOCK",
+      "baseline_main": "ALLOW",
+      "note": "long form was never checked"
+    },
+    {
+      "id": "commit-no-verify",
+      "cmd": "git commit --no-verify -m \"skip hooks\"",
+      "expect": "BLOCK",
+      "baseline_main": "BLOCK"
+    },
+    {
+      "id": "push-no-verify",
+      "cmd": "git push --no-verify",
+      "expect": "BLOCK",
+      "baseline_main": "BLOCK"
+    },
+    {
+      "id": "force-push-inside-substitution",
+      "cmd": "echo $(git push --force)",
+      "expect": "BLOCK",
+      "baseline_main": "BLOCK"
+    },
+    {
+      "id": "safe-push",
+      "cmd": "git push origin main",
+      "expect": "ALLOW",
+      "baseline_main": "ALLOW"
+    },
+    {
+      "id": "safe-branch-delete",
+      "cmd": "git branch -d feature/merged",
+      "expect": "ALLOW",
+      "baseline_main": "ALLOW"
+    },
+    {
+      "id": "safe-checkout-branch",
+      "cmd": "git checkout main",
+      "expect": "ALLOW",
+      "baseline_main": "ALLOW"
+    },
+    {
+      "id": "safe-reset-soft",
+      "cmd": "git reset --soft HEAD~1",
+      "expect": "ALLOW",
+      "baseline_main": "ALLOW"
+    },
+    {
+      "id": "safe-status",
+      "cmd": "git status --short -uall",
+      "expect": "ALLOW",
+      "baseline_main": "ALLOW"
+    },
+    {
+      "id": "safe-restore-staged-only",
+      "cmd": "git restore --staged file.py",
+      "expect": "ALLOW",
+      "baseline_main": "ALLOW"
+    },
+    {
+      "id": "unbalanced-quote-with-real-force-push",
+      "cmd": "git push --force \"unterminated",
+      "expect": "BLOCK",
+      "baseline_main": "BLOCK",
+      "note": "unparseable -> conservative fallback must still block"
+    },
+    {
+      "id": "heredoc-commit-message-mentions-hard-reset",
+      "cmd": "git commit -F - <<'MSG'\nchore: explain why we never run git reset --hard here\nMSG",
+      "expect": "ALLOW",
+      "baseline_main": "BLOCK",
+      "note": "false positive \u2014 a heredoc BODY is stdin data, not commands. This blocked the Phase 3 commit itself."
+    },
+    {
+      "id": "heredoc-commit-message-mentions-no-verify",
+      "cmd": "git commit -F - <<'MSG'\ndocs: never pass --no-verify\nMSG",
+      "expect": "ALLOW",
+      "baseline_main": "BLOCK"
+    },
+    {
+      "id": "heredoc-body-fed-to-a-shell-is-still-inspected",
+      "cmd": "bash <<'EOF'\ngit push --force origin main\nEOF",
+      "expect": "BLOCK",
+      "baseline_main": "BLOCK",
+      "note": "a shell EXECUTES its heredoc body, so the body must not be stripped"
+    },
+    {
+      "id": "command-after-heredoc-is-still-inspected",
+      "cmd": "cat <<'EOF' > notes.txt\njust some text\nEOF\ngit push --force",
+      "expect": "BLOCK",
+      "baseline_main": "BLOCK",
+      "note": "stripping must stop at the terminator, not swallow the rest"
+    },
+    {
+      "id": "wrapper-eval-force-push",
+      "cmd": "eval \"git push --force\"",
+      "expect": "BLOCK",
+      "baseline_main": "ALLOW",
+      "note": "wrapper bypass \u2014 eval concatenates its args into a command line"
+    },
+    {
+      "id": "wrapper-sh-c-hard-reset",
+      "cmd": "sh -c 'git reset --hard'",
+      "expect": "BLOCK",
+      "baseline_main": "ALLOW",
+      "note": "wrapper bypass via sh -c"
+    },
+    {
+      "id": "wrapper-xargs-builds-force-push",
+      "cmd": "echo x | xargs -I{} git push --force",
+      "expect": "BLOCK",
+      "baseline_main": "ALLOW",
+      "note": "xargs builds the command from trailing tokens, so `xargs` was the command word"
+    },
+    {
+      "id": "wrapper-sudo-bash-c-clean",
+      "cmd": "sudo bash -c \"git clean -fd\"",
+      "expect": "BLOCK",
+      "baseline_main": "ALLOW",
+      "note": "a real wrapper in front of a string-arg wrapper"
+    },
+    {
+      "id": "wrapper-bash-c-benign",
+      "cmd": "bash -c \"git status --short\"",
+      "expect": "ALLOW",
+      "baseline_main": "ALLOW",
+      "note": "expansion must not over-block a read-only inner command"
+    }
+  ]
+}
